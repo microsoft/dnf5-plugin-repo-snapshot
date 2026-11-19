@@ -10,33 +10,37 @@ The installed `/etc/dnf/libdnf5-plugins/repo_snapshot.conf` contains:
 ```ini
 [main]
 name = repo_snapshot
-enabled = 1
+enabled = 0
 snapshot-time = ${repo_snapshot_time:-}
 snapshot-exclude-repos = ${repo_snapshot_exclude_repos:-}
 ```
+
+The plugin is disabled by default. Enable it for an invocation with
+`--enable-plugin=repo_snapshot`; setting a cutoff variable alone does not
+enable filtering.
 
 `snapshot-time` is a nonnegative decimal Unix timestamp in the full unsigned
 64-bit range. **Unset or empty** means no snapshot filtering; **`0` is an
 active cutoff**. `snapshot-exclude-repos` is an optional comma- or
 whitespace-separated list of enabled repository ID globs whose entire
-repositories bypass the cutoff. Nonempty exemptions require a cutoff; invalid
-values, unmatched globs, and missing in-scope publication timestamps cause
-errors rather than silently reverting to live repositories.
+repositories bypass the cutoff. When enabled, nonempty exemptions require a
+cutoff; invalid values, unmatched globs, and missing in-scope publication
+timestamps cause errors rather than silently reverting to live repositories.
 
 The shipped configuration references native DNF variables with an explicit
 empty default. To use packages published by November 1, 2026 at midnight UTC:
 
 ```sh
 cutoff=$(date -u -d '2026-11-01 00:00:00' +%s)
-dnf5 --setvar="repo_snapshot_time=$cutoff" repoquery --available bash
-dnf5 --setvar="repo_snapshot_time=$cutoff" install bash
-dnf5 --setvar="repo_snapshot_time=$cutoff" upgrade
+dnf5 --enable-plugin=repo_snapshot --setvar="repo_snapshot_time=$cutoff" repoquery --available bash
+dnf5 --enable-plugin=repo_snapshot --setvar="repo_snapshot_time=$cutoff" install bash
+dnf5 --enable-plugin=repo_snapshot --setvar="repo_snapshot_time=$cutoff" upgrade
 ```
 
 For an exemption on a single invocation:
 
 ```sh
-dnf5 --setvar="repo_snapshot_time=$cutoff" \
+dnf5 --enable-plugin=repo_snapshot --setvar="repo_snapshot_time=$cutoff" \
   --setvar='repo_snapshot_exclude_repos=hotfix*,extra' install bash
 ```
 
@@ -44,6 +48,10 @@ To persist values in DNF's vars directory, use `dnf5 config-manager setvar
 repo_snapshot_time="$cutoff"` and `dnf5 config-manager setvar
 repo_snapshot_exclude_repos='hotfix*,extra'`. Use `dnf5 config-manager unsetvar
 repo_snapshot_time repo_snapshot_exclude_repos` to remove persisted values.
+Saving values does not enable the plugin: continue to pass
+`--enable-plugin=repo_snapshot` when needed. For persistent filtering on
+ordinary DNF5 commands, explicitly set `enabled = 1` in the plugin config.
+
 Native DNF variable precedence applies: `--setvar` overrides varsdir values
 for one invocation. To suspend a persisted cutoff temporarily, pass
 `--setvar=repo_snapshot_time=` (and clear the exemption variable too if it is
