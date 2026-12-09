@@ -1,0 +1,95 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - CHANGELOG.md
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-automation
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Create release tag
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash scripts/release.sh release
+      - name: Publish source release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version="$(cat VERSION)"
+          tag="v${version}"
+          view_error="${RUNNER_TEMP}/release-view-error"
+
+          set +e
+          draft="$(gh release view "${tag}" --repo "${REPOSITORY}" \
+            --json isDraft --jq '.isDraft' 2>"${view_error}")"
+          view_status=$?
+          set -e
+          if [ "${view_status}" -eq 0 ]; then
+            if [ "${draft}" = "true" ]; then
+              echo "Release ${tag} is an unpublished draft; inspect it manually." >&2
+              exit 1
+            fi
+            if [ "${draft}" != "false" ]; then
+              echo "Release ${tag} returned an unexpected draft state: ${draft}" >&2
+              exit 1
+            fi
+            echo "Release \`${tag}\` already exists; nothing to publish." \
+              >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          if [ "$(cat "${view_error}")" != "release not found" ]; then
+            cat "${view_error}" >&2
+            exit "${view_status}"
+          fi
+
+          gh auth setup-git
+          git push origin "refs/tags/${tag}:refs/tags/${tag}"
+          tag_commit="$(git rev-parse "${tag}^{commit}")"
+          head_commit="$(git rev-parse HEAD)"
+          if [ "${tag_commit}" != "${head_commit}" ]; then
+            echo "Tag ${tag} does not target the checked-out commit." >&2
+            exit 1
+          fi
+
+          notes="${RUNNER_TEMP}/release-notes.md"
+          awk '/^##[[:space:]]+\[[0-9]+\.[0-9]+\.[0-9]+\]/{n++; next} n==1' \
+            CHANGELOG.md > "${notes}"
+          if [ ! -s "${notes}" ]; then
+            echo "No release notes found for ${tag}." >&2
+            exit 1
+          fi
+
+          root="dnf5-plugin-repo-snapshot-${version}"
+          archive="${RUNNER_TEMP}/${root}.tar.gz"
+          git archive --format=tar --prefix="${root}/" "${tag_commit}" \
+            | gzip -n > "${archive}"
+          gh release create "${tag}" "${archive}" \
+            --verify-tag \
+            --title "${tag}" \
+            --notes-file "${notes}" \
+            --repo "${REPOSITORY}"

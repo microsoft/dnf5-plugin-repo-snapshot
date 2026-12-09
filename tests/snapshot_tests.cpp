@@ -24,9 +24,6 @@ static void rejects(const std::function<void()>& action) {
 
 int main() {
   constexpr auto max_time = std::numeric_limits<std::uint64_t>::max();
-  assert(snapshot::VERSION_MAJOR == 0);
-  assert(snapshot::VERSION_MINOR == 1);
-  assert(snapshot::VERSION_PATCH == 0);
   assert(std::string(snapshot::attribute("author.name", "backend")) ==
          "Microsoft");
   assert(std::string(snapshot::attribute("author.email", "backend")) ==

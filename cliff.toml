@@ -1,0 +1,60 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+#
+# Generate user-facing drafts in Keep a Changelog format:
+# https://keepachangelog.com/en/1.1.0/
+# git-cliff adds dated version headings and preserves the file preamble.
+# Review and curate generated entries before releasing; they are not a commit log.
+
+[changelog]
+header = '''
+# Changelog
+
+All notable changes to this project are documented here.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+'''
+trim = true
+body = """
+
+{% if version %}\
+## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else %}\
+## [Unreleased]
+{% endif %}\
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim | upper_first }}
+{% for commit in commits %}
+- {{ commit.message | split(pat="\n") | first | upper_first | trim }}\
+{% endfor %}
+{% endfor %}
+"""
+postprocessors = [{ pattern = '\n{3,}', replace = "\n\n" }]
+footer = ""
+
+[git]
+conventional_commits = true
+filter_unconventional = false
+split_commits = false
+filter_commits = true
+topo_order = false
+sort_commits = "oldest"
+tag_pattern = "^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+commit_preprocessors = []
+commit_parsers = [
+  { message = "^feat", group = "Added" },
+  { message = "^fix", group = "Fixed" },
+  { message = "^perf", group = "Changed" },
+  { message = "^revert", group = "Removed" },
+  # Skip internal changes, but retain breaking changes under Changed.
+  { message = "^refactor", group = "Changed", skip = true },
+  { message = "^docs", group = "Changed", skip = true },
+  { message = "^test", group = "Changed", skip = true },
+  { message = "^chore", group = "Changed", skip = true },
+  { message = "^build", group = "Changed", skip = true },
+  { message = "^ci", group = "Changed", skip = true },
+  { message = "^style", group = "Changed", skip = true },
+  { message = ".*", group = "Changed", skip = true },
+]
+protect_breaking_commits = true
