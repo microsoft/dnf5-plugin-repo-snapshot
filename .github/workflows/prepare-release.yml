@@ -1,5 +1,9 @@
 name: Prepare release
 
+# Run manually on main with the next version (without v). This drafts the
+# changelog and pushes a release branch, but does not open a PR or publish.
+# Open the PR from the run summary, curate the notes, then merge to main.
+# See .github/RELEASING.md.
 on:
   workflow_dispatch:
     inputs:
@@ -11,6 +15,7 @@ on:
 permissions:
   contents: read
 
+# Serialize preparation and publication without cancelling an in-progress release.
 concurrency:
   group: release-automation
   cancel-in-progress: false
@@ -21,16 +26,19 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: write # Push the release branch.
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          # Always draft from the default branch, not the dispatch branch.
           ref: ${{ github.event.repository.default_branch }}
+          # git-cliff needs the history and tags since the previous release.
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
         with:
+          # Keep generated drafts consistent across runs.
           tool: git-cliff@2.14.2
       - name: Generate changelog draft
         env:
@@ -50,25 +58,23 @@ jobs:
           gh auth setup-git
           branch="release/v${RELEASE_VERSION}"
 
-          if git ls-remote --exit-code --heads origin \
-            "refs/heads/${branch}" >/dev/null 2>&1; then
+          # Leave an existing release branch for its maintainer to finish.
+          # A failed remote query must stop the run, not look like a missing branch.
+          remote_branch="$(git ls-remote --heads origin "refs/heads/${branch}")"
+          if [ -n "${remote_branch}" ]; then
             echo "Release branch '${branch}' already exists; do not overwrite it." >&2
             exit 1
-          else
-            status=$?
-            if [ "${status}" -ne 2 ]; then
-              echo "Could not check release branch '${branch}'." >&2
-              exit "${status}"
-            fi
           fi
 
+          # Keep the release PR limited to the version and draft changelog.
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
           git switch -c "${branch}"
           git add -- VERSION CHANGELOG.md
           git commit -m "chore: prepare release v${RELEASE_VERSION}"
           git push origin "${branch}:${branch}"
 
+          # The maintainer opens the PR; the workflow only provides its URL.
           {
             printf 'Pushed branch `%s` with the v%s changelog draft.\n\n' \
               "${branch}" "${RELEASE_VERSION}"
