@@ -1,0 +1,101 @@
+name: Release
+
+# A changelog merge on main tags the reviewed version and publishes its notes
+# and source tarball. Already-published versions are skipped. A failed run can
+# be retried after a maintainer resolves any tag conflict or unfinished draft.
+# See .github/RELEASING.md.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - CHANGELOG.md
+
+permissions:
+  contents: read
+
+# Share the queue with preparation; never cancel a release midway through publishing.
+concurrency:
+  group: release-automation
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # Push the tag and publish the source release.
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # Release the triggering commit, even if main advances during the run.
+          ref: ${{ github.sha }}
+          # Existing tags let the helper recognize previously released versions.
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Create release tag
+        run: |
+          set -euo pipefail
+          # Annotated tags need a committer identity on the runner.
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          bash scripts/release.sh release
+      - name: Publish source release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version="$(cat VERSION)"
+          tag="v${version}"
+          view_error="${RUNNER_TEMP}/release-view-error"
+
+          # Completed releases are a no-op. An unfinished draft needs human review;
+          # authentication or network failures must not be treated as a missing release.
+          if draft="$(gh release view "${tag}" --repo "${REPOSITORY}" \
+            --json isDraft --jq '.isDraft' 2>"${view_error}")"; then
+            if [ "${draft}" != "false" ]; then
+              echo "Release ${tag} is not published; inspect it manually (draft: ${draft})." >&2
+              exit 1
+            fi
+            echo "Release \`${tag}\` already exists; nothing to publish." \
+              >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          elif [ "$(cat "${view_error}")" != "release not found" ]; then
+            echo "Could not inspect release ${tag}." >&2
+            cat "${view_error}" >&2
+            exit 1
+          fi
+
+          # A retry may reuse the tag, but must not publish a different commit.
+          tag_commit="$(git rev-parse "${tag}^{commit}")"
+          head_commit="$(git rev-parse HEAD)"
+          if [ "${tag_commit}" != "${head_commit}" ]; then
+            echo "Tag ${tag} does not target the checked-out commit." >&2
+            exit 1
+          fi
+          gh auth setup-git
+          git push origin "refs/tags/${tag}:refs/tags/${tag}"
+
+          # Release notes are the first numeric version section, without its heading.
+          notes="${RUNNER_TEMP}/release-notes.md"
+          awk '/^##[[:space:]]+\[[0-9]+\.[0-9]+\.[0-9]+\]/{n++; next} n==1' \
+            CHANGELOG.md > "${notes}"
+          if [ ! -s "${notes}" ]; then
+            echo "No release notes found for ${tag}." >&2
+            exit 1
+          fi
+
+          # Archive only tagged source, with stable gzip metadata and a versioned root.
+          # gh creates the draft, uploads this asset, and publishes it in one command.
+          root="dnf5-plugin-repo-snapshot-${version}"
+          archive="${RUNNER_TEMP}/${root}.tar.gz"
+          git archive --format=tar --prefix="${root}/" "${tag_commit}" \
+            | gzip -n > "${archive}"
+          gh release create "${tag}" "${archive}" \
+            --verify-tag \
+            --title "${tag}" \
+            --notes-file "${notes}" \
+            --repo "${REPOSITORY}"

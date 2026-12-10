@@ -88,10 +88,12 @@ Only `repo_snapshot.so` and `repo_snapshot.conf` are installed, under
 `libdnf5/plugins` and `dnf/libdnf5-plugins` respectively. Set
 `PKG_CONFIG_PATH` if your SDK is outside the usual search paths. Packaging
 must depend on the matching patched libdnf5 runtime.
+The canonical project version is the root `VERSION` file; CMake rereads it
+when the file changes.
 
 The plugin is always built. Core and configuration tests are enabled by default;
-use `-DBUILD_TESTING=OFF` to build without tests. CI currently checks formatting
-only; building and testing require the patched SDK.
+use `-DBUILD_TESTING=OFF` to build without tests. CI checks C++ formatting only;
+building and testing the plugin require the patched SDK.
 
 ## How it works
 
